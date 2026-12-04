@@ -24,8 +24,9 @@ Construction du Half-Edge à partir des listes de sommets et de faces
 Détection des arêtes dupliquées (maillage non orientable ou non-manifold)
 Parcours des faces et du voisinage d'un sommet (sommets intérieurs et de bord)
 Statistiques et vérification d'Euler (V, E, F, V − E + F, demi-arêtes de bord)
-Export SVG des demi-arêtes
-Visualisation 3D interactive via une page HTML générée (prototype)
+Vérification de cohérence (checkIntegrity) et export OBJ
+Bascule (flip) et découpe (split) d'arête
+Visualiseur OpenGL/GLFW : caméra orbitale, rendu filaire et ombré, sélection d'un sommet, d'une arête ou d'une face
 Prérequis
 Compilateur C++17 (GCC, Clang ou MSVC)
 CMake
@@ -37,21 +38,21 @@ Installation
 bash
 git clone https://github.com/D-Ibrahima/Projet_Halfedge.git
 cd Projet_Halfedge
-mkdir build && cd build
-cmake ..
-cmake --build .
+cmake -S . -B build
+cmake --build build
 
-Le prototype structure.cpp n'a aucune dépendance externe et peut être compilé seul :
+Le noyau Half-Edge (halfedge.hpp / halfedge.cpp) n'a aucune dépendance externe.
 
 bash
-g++ -std=c++17 -O2 structure.cpp -o structure
+cmake -S . -B build && cmake --build build && ./build/tests
+./run.sh data/cube.obj      # visualiseur (ou : ./build/visualiseur data/cube.obj)
+
+Opérations disponibles : flipArete, splitArete, checkIntegrity, exporterOBJ (touches b, d, i, e dans le visualiseur).
+
+Avec CMake : ctest depuis le dossier build.
 Utilisation
 
-Lancez l'exécutable généré. Le programme construit un cube (8 sommets, 12 triangles, 36 demi-arêtes), le parcourt, vérifie sa topologie et produit :
-
-les statistiques en console
-un schéma SVG des demi-arêtes
-une page HTML de visualisation 3D interactive
+Lancez ./build/visualiseur fichier.obj (ou glissez un fichier dans la fenêtre). Le programme charge le maillage, affiche ses statistiques en console et l'affiche en 3D.
 
 Exemple de sortie pour le cube :
 
@@ -59,17 +60,21 @@ V = 8, E = 18, F = 12
 V - E + F = 2
 Demi-arêtes sans jumelle : 0
 Structure du projet
-── halfedge.hpp          # Structure Half-Edge et conteneur HalfEdgeMesh
-── lecture.hpp           # Lecture de fichiers 3D (Assimp)
-── structure.cpp         # Prototype autonome (console, SVG, HTML interactif)
-── CMakeLists.txt        # Configuration CMake (C++17)
-── roadmap_halfedge.tex  # Roadmap
-── roadmap_mentale.jpeg  # Carte mentale (XMind)
-── Gant.jpeg             # Diagramme de Gantt
-── uml diagram           # Lien vers l'UML (Lucidchart)
+── halfedge.hpp / .cpp     # Vertex, Face, HalfEdge (structs du TD1) et conteneur HalfEdgeMesh
+── lecture.hpp / .cpp      # Lecture de fichiers 3D (Assimp) vers MaillageBrut (Point3D + polygones)
+── selection.hpp           # Sélection sommet/arête/face par rayon (Möller-Trumbore, sans OpenGL)
+── visualiseur.cpp        # Visualiseur OpenGL/GLFW + main (Eigen uniquement pour le rendu)
+── tests.cpp              # Tests : cube du TD1, bord, entrées invalides, flip, split, intégrité, export, sélection
+── CMakeLists.txt         # Configuration CMake (C++17)
+── run.sh                 # Lance le visualiseur sans les variables du VS Code snap
+── data/cube.obj          # Maillage d'exemple
+── docs/                  # rapport.pdf, roadmap.pdf, roadmap_mentale.jpeg, gantt.jpeg,
+                          # diagramme_uml_mesh.md, lien_uml_lucidchart.txt, prototype_cube3d.html
 Architecture
-Un seul propriétaire : HalfEdgeMesh possède tous les sommets, faces et demi-arêtes dans trois std::vector. Les autres structures ne portent que des pointeurs bruts non propriétaires.
-Pas de réallocation après câblage : les vecteurs sont dimensionnés une seule fois, les pointeurs restent donc valides.
+Un seul propriétaire : HalfEdgeMesh possède tous les sommets, faces et demi-arêtes dans trois std::deque. Les autres structures ne portent que des pointeurs bruts non propriétaires.
+Stockage en std::deque : un push_back ne déplace pas les éléments existants, les pointeurs restent donc valides après un split (contrepartie : éléments non contigus, pas de soustraction de pointeurs).
+Types du TD1 : Vertex {x, y, z, he}, Face {he}, HalfEdge {target, twin, next, face} ; he d'un sommet = demi-arête sortante ; twin == nullptr sur un bord.
+Passage des paramètres : const& en lecture, & en sortie, pointeur quand nullptr est permis ; construire() valide les entrées et renvoie false sans modifier le maillage.
 Copie interdite : constructeur et affectation par copie supprimés (= delete).
 Lecture séparée de la topologie : lireMaillage remplit une structure intermédiaire (points + polygones), puis construire() câble le Half-Edge.
 
@@ -85,10 +90,7 @@ Feuille de route
  M4 — Undo/Redo, séparation données / rendu / interaction
  Rendu final — Rapport LaTeX, manuel, dépôt propre
 Limitations connues
-Deux implémentations coexistent (structure.cpp et halfedge.hpp) avec une convention différente pour le pointeur de sommet (demi-arête entrante vs sortante) ; elles doivent être unifiées.
-lecture.hpp et halfedge.hpp ne sont pas encore appelés depuis le programme principal.
-Pas encore d'export de fichier, de checkIntegrity() ni de tests unitaires.
-Le rendu actuel est une page HTML ; la fenêtre OpenGL/GLFW reste à écrire.
+Pas d'annulation (undo/redo) pour l'instant. Les identifiants de fonctions sont en français (construire, sortantes, sommetsDeFace...).
 Auteurs
 DIAKITE Ibrahima Sory
 Tania

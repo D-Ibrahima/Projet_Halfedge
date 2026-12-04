@@ -1,0 +1,5 @@
+build/
+*.bak
+*.o
+export.obj
+test_export.obj

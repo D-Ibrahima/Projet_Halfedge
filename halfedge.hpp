@@ -1,166 +1,111 @@
-// halfedge.hpp : structure half-edge du cours (pointeurs) + conteneur HalfEdgeMesh
+// halfedge.hpp : structure Half-Edge du TD1 (pointeurs bruts) + conteneur HalfEdgeMesh
+//
+// Conventions du cours (Y. Fougerolle) :
+//  - Vertex / Face / HalfEdge sont de simples structs, celles du TD1 ;
+//  - une demi-arete ne stocke que 4 pointeurs : target, twin, next, face ;
+//  - HalfEdgeMesh est l'unique proprietaire des donnees (RAII via std::deque) ;
+//    les pointeurs des structs sont des observateurs non proprietaires ;
+//  - parametres : const& pour lire un gros objet, & pour une sortie, pointeur quand
+//    nullptr est une valeur permise (cf. "How to pass (and return) parameters in C++").
 #pragma once
 
-#include <Eigen/Dense>
-
-#include <cstdint>
-#include <unordered_map>
+#include <cstddef>
+#include <deque>
+#include <string>
 #include <vector>
 
+struct Vertex;
+struct Face;
+struct HalfEdge;
 
-struct HalfEdge;  
-
-struct HE_Vertex {
-    Eigen::Vector3d Coord;
-    HalfEdge* he = nullptr;       
+struct Vertex {
+    double x = 0.0, y = 0.0, z = 0.0;
+    HalfEdge* he = nullptr;     // une demi-arete SORTANTE de ce sommet
 };
 
-struct HE_Face {
-    HalfEdge* he = nullptr;       
+struct Face {
+    HalfEdge* he = nullptr;     // une demi-arete appartenant a cette face
 };
 
 struct HalfEdge {
-    HE_Vertex* target = nullptr;  
-    HalfEdge*  twin   = nullptr;  
-    HalfEdge*  next   = nullptr;  
-    HE_Face*   face   = nullptr;
+    Vertex*   target = nullptr; // sommet d'arrivee
+    HalfEdge* twin   = nullptr; // demi-arete opposee (nullptr sur un bord)
+    HalfEdge* next   = nullptr; // suivante dans la face, sens anti-horaire (CCW)
+    Face*     face   = nullptr; // face a gauche de la demi-arete
 };
 
+// Position 3D brute (avant construction), cf. Point2D du cours
+struct Point3D {
+    double x = 0.0, y = 0.0, z = 0.0;
+};
 
+// Plusieurs valeurs de retour : on les regroupe dans une structure
 struct Stats {
-    long   V = 0, E = 0, F = 0;
-    long   euler = 0;             // V - E + F
-    size_t sansTwin = 0;          
+    long        V = 0, E = 0, F = 0;
+    long        euler = 0;      // V - E + F
+    std::size_t sansTwin = 0;   // demi-aretes de bord (twin == nullptr)
 };
-
 
 class HalfEdgeMesh {
 public:
     HalfEdgeMesh() = default;
-    
+
+    // Regle de trois : les pointeurs internes visent les conteneurs de CET objet,
+    // une copie par defaut serait superficielle. Pas de destructeur a ecrire (RAII).
     HalfEdgeMesh(const HalfEdgeMesh&) = delete;
     HalfEdgeMesh& operator=(const HalfEdgeMesh&) = delete;
 
-    
-    void construire(const std::vector<Eigen::Vector3d>& points,
-                    const std::vector<std::vector<int>>& polygones) {
-        
-        size_t totalHE = 0;
-        for (const auto& p : polygones) totalHE += p.size();
+    // Reconstruit la structure (indices depuis 0, sens anti-horaire).
+    // Renvoie false, sans modifier le maillage courant, si une face a moins de
+    // 3 sommets, un indice est hors limites ou deux sommets consecutifs sont egaux.
+    bool construire(const std::vector<Point3D>& points,
+                    const std::vector<std::vector<int>>& polygones);
 
-        vertices_.assign(points.size(), HE_Vertex());
-        faces_.assign(polygones.size(), HE_Face());
-        halfedges_.assign(totalHE, HalfEdge());
-        aretesDupliquees_ = 0;
+    // --- navigation (nullptr accepte : renvoie nullptr / false) ---
+    static const HalfEdge* precedente(const HalfEdge* h);
+    static const Vertex*   origine(const HalfEdge* h);
+    static bool            estBord(const HalfEdge* h);
+    static bool            estTriangle(const HalfEdge* h);
 
-        for (size_t i = 0; i < points.size(); ++i) vertices_[i].Coord = points[i];
+    std::vector<const HalfEdge*> sortantes(const Vertex* v) const;
+    std::vector<const Vertex*>   sommetsDeFace(const Face* f) const;
 
-        
-        const uint64_t N = points.size();
-        std::unordered_map<uint64_t, HalfEdge*> aretes;
-        aretes.reserve(totalHE);
+    // Liste des erreurs de coherence (vide = structure correcte).
+    std::vector<std::string> checkIntegrity() const;
 
-        size_t debut = 0;   
-        for (size_t f = 0; f < polygones.size(); ++f) {
-            const std::vector<int>& poly = polygones[f];
-            const size_t n = poly.size();
+    // Export OBJ (indices a partir de 1). false si l'ecriture echoue.
+    bool exporterOBJ(const std::string& chemin) const;
 
-            faces_[f].he = &halfedges_[debut];
+    // --- operations topologiques ---
+    bool existeArete(const Vertex* a, const Vertex* b) const;
 
-            for (size_t k = 0; k < n; ++k) {
-                HalfEdge* h = &halfedges_[debut + k];
-                const int from = poly[k];
-                const int to   = poly[(k + 1) % n];
+    // Bascule l'arete a-b en c-d. Retourne false, sans rien modifier, si impossible
+    // (bord, face non triangulaire, arete c-d deja presente). L'arete doit appartenir a ce maillage.
+    bool flipArete(const HalfEdge* arete);
 
-                h->target = &vertices_[to];
-                h->face   = &faces_[f];
-                h->next   = &halfedges_[debut + (k + 1) % n];   
-                vertices_[from].he = h;                          
+    // Insere un sommet sur l'arete (alpha = 0.5 : milieu) et coupe les triangles voisins.
+    // Retourne le nouveau sommet ou nullptr si impossible.
+    const Vertex* splitArete(const HalfEdge* arete, double alpha = 0.5);
 
-                // twin
-                if (!aretes.emplace(uint64_t(from) * N + to, h).second) {
-                    ++aretesDupliquees_;   
-                    continue;           
-                }
-                auto it = aretes.find(uint64_t(to) * N + from);
-                if (it != aretes.end()) {
-                    h->twin = it->second;
-                    it->second->twin = h;
-                }
-            }
-            debut += n;
-        }
-    }
+    // --- accesseurs const ---
+    const std::deque<Vertex>&   sommets()    const { return vertices_; }
+    const std::deque<Face>&     faces()      const { return faces_; }
+    const std::deque<HalfEdge>& demiAretes() const { return halfedges_; }
+    std::size_t aretesDupliquees() const { return aretesDupliquees_; }
 
-    
-
-   
-    static const HE_Vertex* origine(const HalfEdge* h) {
-        return precedente(h)->target;
-    }
-
-    // Demi-arete precedente dans la face (tour complet via next)
-    static const HalfEdge* precedente(const HalfEdge* h) {
-        const HalfEdge* p = h;
-        while (p->next != h) p = p->next;
-        return p;
-    }
-
-    static bool estBord(const HalfEdge* h) { return h->twin == nullptr; }
-
-    
-    std::vector<const HalfEdge*> sortantes(const HE_Vertex* v) const {
-        std::vector<const HalfEdge*> res;
-        if (v == nullptr || v->he == nullptr) return res;
-
-        const HalfEdge* premiere = v->he;
-        while (true) {                                   
-            const HalfEdge* p = precedente(premiere);
-            if (p->twin == nullptr) break;               
-            premiere = p->twin;
-            if (premiere == v->he) break;                
-        }
-
-        const HalfEdge* h = premiere;                    
-        do {
-            res.push_back(h);
-            if (h->twin == nullptr) break;              
-            h = h->twin->next;
-        } while (h != premiere);
-        return res;
-    }
-
-    // Sommets du contour d'une face
-    std::vector<const HE_Vertex*> sommetsDeFace(const HE_Face* f) const {
-        std::vector<const HE_Vertex*> res;
-        const HalfEdge* h = f->he;
-        do {
-            res.push_back(h->target);
-            h = h->next;
-        } while (h != f->he);
-        return res;
-    }
-
-    
-    const std::vector<HE_Vertex>& sommets()    const { return vertices_; }
-    const std::vector<HE_Face>&   faces()      const { return faces_; }
-    const std::vector<HalfEdge>&  demiAretes() const { return halfedges_; }
-    size_t aretesDupliquees() const { return aretesDupliquees_; }
-
-    
-    Stats stats() const {
-        Stats s;
-        for (const auto& h : halfedges_) if (h.twin == nullptr) ++s.sansTwin;
-        s.V = long(vertices_.size());
-        s.F = long(faces_.size());
-        s.E = (long(halfedges_.size()) + long(s.sansTwin)) / 2;
-        s.euler = s.V - s.E + s.F;
-        return s;
-    }
+    Stats stats() const;
 
 private:
-    std::vector<HE_Vertex> vertices_;
-    std::vector<HE_Face>   faces_;
-    std::vector<HalfEdge>  halfedges_;
-    size_t aretesDupliquees_ = 0;
+    Vertex*   nouveauSommet(double x, double y, double z);
+    Face*     nouvelleFace();
+    HalfEdge* nouvelleDemiArete(Vertex* cible, Face* f);
+    HalfEdge* decouperTriangle(HalfEdge* h, Vertex* m);   // utilitaire de splitArete
+    static void lier(HalfEdge* x, HalfEdge* y) { x->twin = y; y->twin = x; }
+
+    // std::deque : push_back ne deplace pas les elements existants, donc les
+    // pointeurs restent valides apres un ajout (contrairement a std::vector).
+    std::deque<Vertex>   vertices_;
+    std::deque<Face>     faces_;
+    std::deque<HalfEdge> halfedges_;
+    std::size_t aretesDupliquees_ = 0;
 };
